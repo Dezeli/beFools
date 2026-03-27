@@ -147,8 +147,9 @@ void CalculateRoundResult(GameState& state) {
                 break;
         }
 
-        // 다수 배신 공멸: 배신 선택자는 무조건 0점 (따라쟁이 제외 - 특수 2점 규칙)
-        if (betrayCount >= 2 && p.choice == PlayerChoice::Betray && p.card != CardType::Copycat)
+        // 다수 배신 공멸: 배신 선택자는 무조건 0점 (따라쟁이·악마 제외 — 전원 배신 시에는 적용 안 함)
+        if (betrayCount >= 2 && betrayCount < playerCount &&
+            p.choice == PlayerChoice::Betray && p.card != CardType::Copycat && p.card != CardType::Devil)
             score = 0;
 
         p.roundScore = score;
