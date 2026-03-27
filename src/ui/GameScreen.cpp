@@ -182,9 +182,8 @@ void GameScreen::ProcessMessages() {
             hasAbilityRequest_ = false;
             showPeek_          = false;
             myChoice_          = PlayerChoice::None;
-            isBlocked_         = false;
             skipVoted_         = false;
-            // copiedTargetId_ 는 AbilityPhase → Decision 사이에 유지
+            // isBlocked_ / copiedTargetId_ 는 AbilityPhase → Decision 사이에 유지 (S_RoundStart에서만 초기화)
             if (phase_ == GamePhase::Decision && prophetLocked_)
                 choiceMade_ = true;
             break;
@@ -356,13 +355,13 @@ void GameScreen::Update(float dt) {
 
     // 결과 화면: 호스트가 다음 라운드 버튼
     if (phase_ == GamePhase::Result && resultsReady_ && ctrl_) {
-        if (ClickedButton(SW/2 - 100, SH - 120, 200, 50)) {
+        if (ClickedButton(SW/2 - 110, SH - 64, 220, 46)) {
             NetMessage m; m.type = MsgType::C_NextRoundReady;
             net_.SendToPlayer(0, m);
         }
     }
     if (phase_ == GamePhase::GameOver && resultsReady_) {
-        if (ClickedButton(SW/2 - 100, SH - 120, 200, 50))
+        if (ClickedButton(SW/2 - 120, SH - 66, 240, 46))
             TransitionTo(ScreenId::Lobby);
     }
 }
