@@ -181,11 +181,16 @@ void GameScreen::ProcessMessages() {
             choiceMade_        = false;
             hasAbilityRequest_ = false;
             showPeek_          = false;
-            myChoice_          = PlayerChoice::None;
             skipVoted_         = false;
-            // isBlocked_ / copiedTargetId_ 는 AbilityPhase → Decision 사이에 유지 (S_RoundStart에서만 초기화)
-            if (phase_ == GamePhase::Decision && prophetLocked_)
+            // isBlocked_ / copiedTargetId_ / myChoice_(예언자) 는 AbilityPhase → Decision 사이에 유지
+            if (!prophetLocked_)
+                myChoice_ = PlayerChoice::None;
+            if (phase_ == GamePhase::Decision && prophetLocked_) {
+                // 예언자: 확정된 선택으로 즉시 C_Choice 전송 (GameController choicesIn_ 카운팅용)
                 choiceMade_ = true;
+                NetMessage m; m.type = MsgType::C_Choice; m.ival[0] = (int)myChoice_;
+                net_.Send(m);
+            }
             break;
 
         case MsgType::S_RoundStart:
@@ -200,6 +205,7 @@ void GameScreen::ProcessMessages() {
             myChoice_          = PlayerChoice::None;
             isBlocked_         = false;
             copiedTargetId_    = -1;
+            beingWatched_      = false;
             break;
 
         case MsgType::S_YourCard:
@@ -223,6 +229,10 @@ void GameScreen::ProcessMessages() {
             isBlocked_ = true;
             break;
 
+        case MsgType::S_BeingWatched:
+            beingWatched_ = true;
+            break;
+
         case MsgType::S_CopiedTarget:
             copiedTargetId_ = msg.ival[0];
             break;
@@ -233,10 +243,11 @@ void GameScreen::ProcessMessages() {
             r.card       = (CardType)msg.ival[1];
             r.choice     = (PlayerChoice)msg.ival[2];
             r.roundScore = msg.ival[3];
-            int total = 0; char name[64] = "";
-            sscanf(msg.str, "%d|%63s", &total, name);
-            r.totalScore = total;
-            r.name       = name;
+            int total = 0; char name[64] = ""; int gGuess = -1;
+            sscanf(msg.str, "%d|%63[^|]|%d", &total, name, &gGuess);
+            r.totalScore    = total;
+            r.name          = name;
+            r.gamblerGuess  = gGuess;
             results_.push_back(r);
             break;
         }
@@ -295,38 +306,44 @@ void GameScreen::Update(float dt) {
         net_.Send(m);
     }
 
-    // 능력 단계 인터랙션
+    // 능력 단계 인터랙션 — Draw 함수와 좌표를 반드시 일치시켜야 함
     if (phase_ == GamePhase::AbilityPhase && hasAbilityRequest_) {
         if (pendingAbility_ == AbilityReqType::ProphetChoice) {
-            if (ClickedButton(SW/2 - 260, SH/2 + 60, 220, 70)) {
+            // Draw: (SW/2-260, SH/2+20, 220, 70)
+            if (ClickedButton(SW/2 - 260, SH/2 + 20, 220, 70)) {
                 prophetLocked_ = true; hasAbilityRequest_ = false;
+                myChoice_ = PlayerChoice::Cooperate;
                 NetMessage m; m.type = MsgType::C_ProphetChoice; m.ival[0] = (int)PlayerChoice::Cooperate;
                 net_.Send(m);
             }
-            if (ClickedButton(SW/2 + 40, SH/2 + 60, 220, 70)) {
+            if (ClickedButton(SW/2 + 40, SH/2 + 20, 220, 70)) {
                 prophetLocked_ = true; hasAbilityRequest_ = false;
+                myChoice_ = PlayerChoice::Betray;
                 NetMessage m; m.type = MsgType::C_ProphetChoice; m.ival[0] = (int)PlayerChoice::Betray;
                 net_.Send(m);
             }
         }
         if (pendingAbility_ == AbilityReqType::GamblerGuess) {
-            for (int i = 0; i <= (int)state_.players.size(); ++i) {
-                if (ClickedButton(SW/2 - 200 + i*60, SH/2 + 60, 50, 50)) {
+            // Draw: SW/2-(n+1)*30+i*60, SH/2+60, 50, 50
+            int n = (int)state_.players.size();
+            for (int i = 0; i <= n; ++i) {
+                if (ClickedButton(SW/2 - (n+1)*30 + i*60, SH/2 + 60, 50, 50)) {
                     hasAbilityRequest_ = false;
                     NetMessage m; m.type = MsgType::C_GamblerGuess; m.ival[0] = i;
                     net_.Send(m);
                 }
             }
         }
+        // Target selection — Draw: bx=SW/2-200+(idx%3)*150, by=SH/2+34+(idx/3)*60, 130x48
         if (pendingAbility_ == AbilityReqType::PsychologistPeek ||
             pendingAbility_ == AbilityReqType::CopycatTarget     ||
             pendingAbility_ == AbilityReqType::TyrantBlock) {
             int idx = 0;
             for (auto& p : state_.players) {
                 if ((int)p.steamId == net_.MyPlayerId()) { idx++; continue; }
-                int bx = SW/2 - 200 + (idx % 3) * 140;
-                int by = SH/2 + 40  + (idx / 3) * 60;
-                if (ClickedButton(bx, by, 120, 48)) {
+                int bx = SW/2 - 200 + (idx % 3) * 150;
+                int by = SH/2 + 34  + (idx / 3) * 60;
+                if (ClickedButton(bx, by, 130, 48)) {
                     hasAbilityRequest_ = false;
                     NetMessage m; m.type = MsgType::C_AbilityTarget; m.ival[0] = (int)p.steamId;
                     net_.Send(m);
@@ -334,6 +351,7 @@ void GameScreen::Update(float dt) {
                 idx++;
             }
         }
+        // Performer — Draw: SW/2-345+(i%6)*115, SH/2+26+(i/6)*60, 105x48
         if (pendingAbility_ == AbilityReqType::PerformerCard) {
             static const CardType cards[] = {
                 CardType::BigWolf, CardType::Pacifist, CardType::Citizen,
@@ -342,8 +360,8 @@ void GameScreen::Update(float dt) {
                 CardType::TaxCollector, CardType::Devil, CardType::Performer
             };
             for (int i = 0; i < 12; ++i) {
-                int bx = SW/2 - 340 + (i % 6) * 115;
-                int by = SH/2 + 40  + (i / 6) * 60;
+                int bx = SW/2 - 345 + (i % 6) * 115;
+                int by = SH/2 + 26  + (i / 6) * 60;
                 if (ClickedButton(bx, by, 105, 48)) {
                     hasAbilityRequest_ = false;
                     NetMessage m; m.type = MsgType::C_PerformerCard; m.ival[0] = (int)cards[i];
@@ -440,11 +458,13 @@ void GameScreen::DrawCardReveal() {
         DrawButton("독식 선택", SW/2 + 40,  by + bh + 52, 220, 64, BTN_R);
         if (ClickedButton(SW/2 - 260, by + bh + 52, 220, 64)) {
             prophetLocked_ = true; hasAbilityRequest_ = false; cardSeen_ = true;
+            myChoice_ = PlayerChoice::Cooperate;
             NetMessage m; m.type = MsgType::C_ProphetChoice; m.ival[0] = (int)PlayerChoice::Cooperate;
             net_.Send(m);
         }
         if (ClickedButton(SW/2 + 40, by + bh + 52, 220, 64)) {
             prophetLocked_ = true; hasAbilityRequest_ = false; cardSeen_ = true;
+            myChoice_ = PlayerChoice::Betray;
             NetMessage m; m.type = MsgType::C_ProphetChoice; m.ival[0] = (int)PlayerChoice::Betray;
             net_.Send(m);
         }
@@ -518,6 +538,13 @@ void GameScreen::DrawAbilityPhase() {
 
     const char* phaseHint = "능력 카드 소지자가 순서대로 능력을 사용합니다.";
     KDrawText(phaseHint, SW/2 - KMeasureText(phaseHint, 14)/2, 46, 14, GRAY);
+
+    // 심리학자에게 감시당한 경우 알림 배너 (능력 단계 내내 표시)
+    if (beingWatched_) {
+        DrawRectangle(0, 70, SW, 28, {40, 20, 60, 200});
+        const char* wLabel = "누군가 당신의 카드를 확인했습니다!";
+        KDrawText(wLabel, SW/2 - KMeasureText(wLabel, 14)/2, 77, 14, {200, 150, 255, 255});
+    }
 
     if (!hasAbilityRequest_) {
         const char* waitLabel = "다른 플레이어의 능력 사용을 기다리는 중...";
@@ -635,8 +662,15 @@ void GameScreen::DrawDecision() {
     snprintf(buf, sizeof(buf), "라운드 %d / %d  —  결정!", roundNum_, TOTAL_ROUNDS);
     KDrawText(buf, SW/2 - KMeasureText(buf, 20)/2, 18, 20, ACCENT);
 
+    // 심리학자 감시 알림
+    if (beingWatched_) {
+        DrawRectangle(0, 70, SW, 28, {40, 20, 60, 200});
+        const char* wLabel = "누군가 당신의 카드를 확인했습니다!";
+        KDrawText(wLabel, SW/2 - KMeasureText(wLabel, 14)/2, 77, 14, {200, 150, 255, 255});
+    }
+
     // 침묵 경고
-    const char* silentLabel = "⚑  결정 단계에서는 말하지 마세요!";
+    const char* silentLabel = "[주의] 결정 단계에서는 말하지 마세요!";
     KDrawText(silentLabel, SW/2 - KMeasureText(silentLabel, 15)/2, 46, 15, BTN_R);
 
     // 타이머 (크게)
@@ -787,13 +821,24 @@ void GameScreen::DrawResult() {
         // 누적 점수
         snprintf(buf, sizeof(buf), "누적 %d점", r.totalScore);
         KDrawText(buf, SW/2 + 110, ry + 18, 15, WHITE);
+
+        // 도박꾼 예측 결과 표시
+        if (r.card == CardType::Gambler && r.gamblerGuess >= 0) {
+            bool correct = (r.gamblerGuess == betrayCount);
+            snprintf(buf, sizeof(buf), "예측:%d명 %s", r.gamblerGuess, correct ? "(성공!)" : "(실패)");
+            Color gc = correct ? BTN_G : BTN_R;
+            KDrawText(buf, SW/2 + 260, ry + 18, 13, gc);
+        }
     }
 
-    // 버튼
+    // 버튼 — 마지막 라운드면 "최종 결과 보기"
     if (ctrl_) {
-        DrawButton("다음 라운드", SW/2 - 110, SH - 64, 220, 46, BTN_B);
+        const char* btnLabel = (roundNum_ == TOTAL_ROUNDS) ? "최종 결과 보기" : "다음 라운드";
+        DrawButton(btnLabel, SW/2 - 110, SH - 64, 220, 46, BTN_B);
     } else {
-        const char* waitLabel = "호스트의 다음 라운드 진행을 기다리는 중...";
+        const char* waitLabel = (roundNum_ == TOTAL_ROUNDS)
+            ? "호스트의 최종 결과 진행을 기다리는 중..."
+            : "호스트의 다음 라운드 진행을 기다리는 중...";
         KDrawText(waitLabel, SW/2 - KMeasureText(waitLabel, 14)/2, SH - 52, 14, GRAY);
     }
 }

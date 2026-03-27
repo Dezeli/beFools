@@ -17,6 +17,7 @@ struct PlayerResult {
     PlayerChoice choice;
     int         roundScore;
     int         totalScore;
+    int         gamblerGuess = -1;  // 도박꾼 예측값 (-1이면 해당 없음)
 };
 
 class GameScreen : public Screen {
@@ -55,7 +56,10 @@ private:
     bool             choiceMade_ = false;
 
     // 건너뛰기 투표
-    bool             skipVoted_ = false;
+    bool             skipVoted_   = false;
+
+    // 심리학자에게 감시당함 알림
+    bool             beingWatched_ = false;
 
     // Round results
     std::vector<PlayerResult> results_;
